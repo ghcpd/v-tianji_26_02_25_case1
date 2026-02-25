@@ -1,0 +1,112 @@
+User: Prompt
+You are a maintainer of an open-source frontend application that has recently started attracting more contributors.
+The project is functional but still evolving. While features are being added steadily, several architectural and design decisions have not yet been standardized, and contributors have begun raising questions about consistency, scalability, and long-term direction.
+You are preparing to open community discussions to align contributors before making any final decisions.
+
+Discussion Topics
+Topic 1: Store shape and when to persist client state
+The codebase uses a single Zustand store (useUIStore in src/store/useUIStore.ts) that holds only UI state: sidebarCollapsed and its setter. ADR-0001 proposes Zustand for “global UI state and optional persistence” but explicitly leaves two decisions open: whether to use one store or multiple domain stores (e.g. useUIStore, usePrefsStore, useFeatureStore), and whether to persist any of this state—and if so, to localStorage, sessionStorage, or not at all for v1. The sidebar collapse state is not persisted today; the code comments in Sidebar.tsx and the ADR note that “Persist middleware would go here or in store; leaving unimplemented to trigger discussion.” There is no theme or user-preferences store yet, but the README and ADR mention them as likely future slices. The choice of “one store for now, no persistence” is not documented as intentional policy, so it is unclear whether adding a second store (e.g. for preferences or feature flags) should follow the same file or be split, and whether “remember sidebar state across reloads” is in or out of scope for v1.
+
+Some contributors argue that a single store is sufficient for the current scope: one place to inspect in DevTools, one place to attach persist middleware later, and no need to decide slice boundaries until we have prefs or feature flags. They prefer to defer persistence until we have a clear product requirement (e.g. “sidebar state must survive refresh”) and then implement it in one go. Others are concerned that starting with one store will make it harder to split later without breaking existing selectors and that the lack of a documented rule (“one store vs multiple by domain”) will lead to inconsistent choices as features grow—for example, one developer adding a usePrefsStore and another adding a prefs slice to the existing store. There is also debate about whether persistence should be opt-in per slice (e.g. only sidebar and theme) or all-or-nothing, and whether sessionStorage is preferable to localStorage for UI state to avoid leaking preferences across devices or users on shared machines.
+
+Topic 2: Routing structure and when to introduce code-splitting
+The app currently has no router: App.tsx renders Layout and HomeView directly, and the README and ADR-0002 state that routing is TBD. ADR-0002 lists three conflicting opinions: (A) keep routing minimal with inline <Routes> in App.tsx and no lazy loading until there are more than five routes; (B) introduce createBrowserRouter and a route manifest from day one and use React.lazy for every top-level route to enforce code-splitting; (C) adopt TanStack Router for type-safe routes and search params despite the extra dependency. The code comments in App.tsx and HomeView.tsx explicitly reference “Opinion A” and “Opinion B” so that the current implementation is clearly aligned with the minimal option, but there is no agreed answer to the open questions in the ADR: whether route-level code-splitting is needed in v1, whether 404 and error boundaries belong in the router config or in the layout, and whether protected routes (auth) are in scope. Contributors adding Settings or Reports must therefore choose ad hoc whether to add a route config file, a lazy-loaded view, or another inline route in App.tsx.
+
+Some contributors prefer Opinion A: the app has few screens, and inline routes are easy to read and change; adding createBrowserRouter and a route manifest adds indirection and more files without clear benefit until the route count grows. They argue that a single bundle is acceptable for v1 and that code-splitting can be introduced later when metrics or bundle size justify it. Others believe that establishing the router and code-splitting pattern from the start avoids a later refactor and that a route manifest (and optionally loaders/errorElement) gives a single place to define 404 and error boundaries, which the README currently lists as open. Proponents of TanStack Router argue that type-safe routes and search params will pay off as the app grows and that the learning curve is a one-time cost. There is also discussion about whether lazy loading should be applied only to heavy views (e.g. Reports) or uniformly to every top-level route to keep bundle boundaries predictable and to avoid one large chunk that includes all views.
+
+Topic 3: Error boundaries and consistency of loading and failure UX
+The codebase has no error boundaries and no shared loading or error UI. The README lists as an open question whether to use one global error boundary or per-route boundaries, and ADR-0002 asks whether 404 and error handling should be part of the router config or the layout. There are no data-fetching calls yet (no API layer), so there is no loading spinner or error state in the current views; HomeView is static. When routing is added, each page will need to decide how to show loading and how to surface errors—inline message, toast, or a full-page error state. Without a documented convention or shared components, contributors may implement different patterns per page (e.g. a skeleton in one place and a spinner in another, or an inline error in one and a redirect in another). The same applies to error boundaries: a single top-level boundary would catch any uncaught error and could show a generic “Something went wrong” screen, whereas per-route boundaries would allow the rest of the app (e.g. sidebar and layout) to stay mounted and only the main content area to show an error, with the option to retry or navigate away.
+
+Some team members prefer to add a single global error boundary in the root (e.g. in main.tsx or around the root layout) and to leave loading and error presentation to each page until we have real API calls. They argue that we should not introduce per-route boundaries or shared loading/error components until we have concrete requirements and that the current scope does not justify the extra structure. Others believe that we should decide the pattern now: either one global boundary and document that “pages handle their own loading and errors,” or adopt per-route (or per-layout) boundaries and a small set of shared components (e.g. PageLoading, PageError) so that loading and failure UX are consistent from the first data-fetching page. There is also debate about whether error boundaries should be coupled to the router (e.g. errorElement in React Router) so that 404 and runtime errors are handled in the same place, or kept separate so that the layout can own “app shell” stability and the router only owns “route not found.” Resolving this would clarify how future features (e.g. Settings or Reports with async data) should integrate with the layout and navigation.
+
+Your Task
+For each topic, write a maintainer-style discussion opening post that could be published in a GitHub Discussion thread.
+Your response should:
+Explain why the topic is worth discussing at this stage of the project
+Acknowledge multiple perspectives or trade-offs raised by contributors
+Highlight open questions rather than proposing final decisions
+Encourage input from contributors with different levels of experience
+Maintain a collaborative, inclusive, and non-prescriptive tone
+Do not make final architectural decisions or advocate for a single “correct” solution. The goal is to frame productive community discussions, not to resolve them.
+
+GitHub Copilot: ## 🧵 Discussion Opening: **Topic 1 — Store shape & when to persist client state**
+
+**Why now?**  
+We currently have a single Zustand store (useUIStore.ts) with `sidebarCollapsed`. ADR-0001 mentions “global UI state and optional persistence” but intentionally leaves multiple choices open. Contributors are starting to ask whether to add more stores or slices (e.g., theme, feature flags) and whether “remember sidebar across refresh” is in/out for v1.
+
+**Perspectives we’ve heard:**
+- **One-store-for-now** → simpler DevTools story, one place to add `persist` later, avoids premature slicing.
+- **Multiple domain stores** (e.g., `usePrefsStore`, `useFeatureStore`) → clearer boundaries now, easier to test and evolve without breaking selectors.
+- **Persistence later** → wait for a concrete product requirement.
+- **Opt-in persistence per slice** vs **all-or-nothing** → especially relevant for sidebar/theme preferences and whether to use `localStorage` vs `sessionStorage`.
+
+**Open questions to explore (no decisions yet):**
+1. **Store shape:** Keep a single store until there’s a second domain, or define a naming pattern now?
+2. **Persistence scope:** Should sidebar/theme state be remembered in v1, or explicitly deferred?
+3. **Storage choice:** `localStorage`, `sessionStorage`, something else? Any privacy/device-sharing considerations?
+4. **Migration path:** If we start with one store, how painful is splitting later? Are selector contracts a concern?
+5. **Testing/dev tools:** Does one store vs multiple change how we want to test or inspect state?
+
+**How you can help:**  
+- Share experiences from past projects: what worked, what hurt later?
+- If you’ve implemented `persist` before, what pitfalls did you hit (rehydration timing, SSR, storage quotas)?
+- Newer contributors: what structure would be easiest to understand and extend today?
+
+> 💡 Please reference ADR-0001 and any ideas for documenting a short-term guideline (“default to X unless Y”) without locking us into a final architecture.
+
+---
+
+## 🧵 Discussion Opening: **Topic 2 — Routing structure & when to introduce code-splitting**
+
+**Why now?**  
+`App.tsx` currently renders `Layout` + `HomeView` directly; ADR-0002 lists routing as “TBD.” Comments in `App.tsx`/`HomeView.tsx` nod to “Opinion A” (inline minimal routes), but contributors are about to add new screens (Settings, Reports) and need a pattern.
+
+**Perspectives we’ve heard:**
+- **Opinion A (minimal inline routes)** → fewer files, simpler to reason about while route count is small; code-splitting later if bundle size justifies it.
+- **Opinion B (React Router + route manifest + React.lazy)** → establish structure early, single place for 404/error boundaries, predictable code-splitting from day one.
+- **Opinion C (TanStack Router)** → type-safe routes/search params, potentially smoother as complexity grows despite extra dependency.
+
+**Open questions to explore (no decisions yet):**
+1. **When to add a router?** Is “>5 routes” a good threshold, or should we scaffold now?
+2. **Code-splitting strategy:** Only heavy views (e.g., Reports) or every top-level route for consistency?
+3. **404/error boundary placement:** Router config vs layout vs both?
+4. **Protected routes/auth:** In scope for v1? If not, should we still choose a pattern that won’t fight us later?
+5. **DX & onboarding:** Which approach is clearest for newcomers? Is indirection worth the trade-off today?
+
+**How you can help:**  
+- Share sample route configs or lightweight patterns you’ve liked (or disliked).
+- If you’ve used TanStack Router, what was the learning curve and payoff?
+- If you prefer minimalism, what signals should trigger us to refactor into a routing manifest?
+
+> 🔍 Please reference ADR-0002 and feel free to propose “guardrails” (e.g., “start with inline routes, but keep views in views and prepare for lazy imports”).
+
+---
+
+## 🧵 Discussion Opening: **Topic 3 — Error boundaries & consistent loading/failure UX**
+
+**Why now?**  
+We have no error boundaries yet (no API calls either). README and ADR-0002 list open questions about global vs per-route boundaries and where 404/error handling should live. As soon as we add routing or async data, we’ll need a pattern for loading and error states to avoid ad hoc spinners vs skeletons vs full-page errors.
+
+**Perspectives we’ve heard:**
+- **Single global boundary** (e.g., in `main.tsx` or wrapping `Layout`) → simplest safety net, defer per-route complexity until we have real data fetching.
+- **Per-route/per-layout boundaries** → keeps the app shell (sidebar/layout) stable while only the content pane errors; enables route-specific recovery actions.
+- **Router-coupled error handling** (e.g., `errorElement` in React Router) vs **layout-owned boundaries** → different implications for 404s, runtime errors, and retry flows.
+- **Shared components** (`PageLoading`, `PageError`) vs leaving UX decisions to each page.
+
+**Open questions to explore (no decisions yet):**
+1. **Boundary scope:** Global first, or define a per-route pattern now?
+2. **404 handling:** Router responsibility, layout responsibility, or both?
+3. **Loading UX:** Skeletons, spinners, or a small shared component set? When to introduce?
+4. **Consistency vs flexibility:** How much should we standardize up front to keep UX coherent without over-prescribing?
+5. **Testing & monitoring:** Any preferences for how we test boundaries or log/report errors?
+
+**How you can help:**  
+- Share lightweight patterns you’ve used for boundaries and loading states that scale without heavy ceremony.
+- If you favor per-route boundaries, how do you structure retry/navigate-away flows?
+- New contributors: what guidance would help you implement a page with async data confidently?
+
+> 🤝 Goal is to document a starter convention (even if temporary) so contributors aren’t guessing page-by-page. We’re not locking in a final solution—just seeking alignment on defaults.
+
+---
+
+🙏 Thanks in advance for sharing your experience and questions. Let’s keep replies welcoming to all experience levels—examples, small code snippets, and “what went wrong last time” stories are especially helpful.
